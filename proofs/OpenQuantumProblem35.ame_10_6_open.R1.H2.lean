@@ -1,168 +1,106 @@
 import OMAReductions.R_OpenQuantumProblem35_ame_10_6_open_R1
+import Mathlib.LinearAlgebra.Matrix.NonsingularInverse
 
-/-! Balanced cuts, complementary marginals, and normalization. -/
-
--- Source for the configuration splitting equivalence below:
--- main, proofs/OpenQuantumProblem35.ame_8_4_open.R1.H2.lean (Apache-2.0).
-open OpenQuantumProblem35
 open scoped BigOperators
+open OpenQuantumProblem35 Finset Matrix Equiv
 
-namespace BalancedCut
-
-private abbrev Good {k d : ℕ} (A : Matrix (Config k d) (Config k d) ℂ) :=
-  A * A.conjTranspose = maximallyMixed k d
-
-private theorem good_transpose {k d : ℕ} (hd : 0 < d)
-    {A : Matrix (Config k d) (Config k d) ℂ} (h : Good A) : Good A.transpose := by
-  let N : ℂ := Fintype.card (Config k d)
-  have hN : N ≠ 0 := by simp [N, hd.ne']
-  change A * A.conjTranspose = N⁻¹ • 1 at h
-  have hu : A * (N • A.conjTranspose) = 1 := by
-    rw [Matrix.mul_smul, h, smul_smul, mul_inv_cancel₀ hN, one_smul]
-  have hv := mul_eq_one_comm.mp hu
-  rw [Matrix.smul_mul] at hv
-  have hw := congrArg (fun B : Matrix (Config k d) (Config k d) ℂ ↦ N⁻¹ • B) hv
-  simp only [smul_smul, inv_mul_cancel₀ hN, one_smul] at hw
-  change A.transpose * A.conjTranspose.transpose = N⁻¹ • 1
-  simpa using congrArg Matrix.transpose hw
-
-private noncomputable def cut {n k j d : ℕ} (ψ : StateVector n d) (S : Finset (Fin n))
-    (l : ↥S ≃ Fin k) (r : ↥(Sᶜ) ≃ Fin j) : Matrix (Config k d) (Config j d) ℂ :=
-  fun x z ↦ ψ (fun t ↦ if ht : t ∈ S then x (l ⟨t, ht⟩)
-    else z (r ⟨t, Finset.mem_compl.mpr ht⟩))
-
-private theorem good_relabel {n k d : ℕ} (ψ : StateVector n d) (S : Finset (Fin n))
-    (l l' : ↥S ≃ Fin k) (r r' : ↥(Sᶜ) ≃ Fin k) (h : Good (cut ψ S l r)) :
-    Good (cut ψ S l' r') := by
-  let e := (l'.symm.trans l).arrowCongr (Equiv.refl (Fin d))
-  let f := (r'.symm.trans r).arrowCongr (Equiv.refl (Fin d))
-  have heq : cut ψ S l' r' = (cut ψ S l r).submatrix e f := by
-    ext x z
-    change ψ _ = ψ _
-    apply congrArg (fun c : Config n d ↦ ψ c)
-    funext t
-    by_cases ht : t ∈ S <;> simp [ht, e, f, Equiv.arrowCongr]
-  unfold Good at *
-  rw [heq, Matrix.conjTranspose_submatrix, Matrix.submatrix_mul_equiv, h]
-  ext x y
-  change maximallyMixed k d (e x) (e y) = _
-  simp [maximallyMixed_apply]
-
-private theorem good_complement {n k d : ℕ} (hd : 0 < d) (ψ : StateVector n d)
-    (S : Finset (Fin n)) (l : ↥S ≃ Fin k) (r : ↥(Sᶜ) ≃ Fin k)
-    (h : ∀ (a : ↥(Sᶜ) ≃ Fin k) (b : ↥(Sᶜᶜ) ≃ Fin k), Good (cut ψ Sᶜ a b)) :
-    Good (cut ψ S l r) := by
-  let e : ↥(Sᶜᶜ) ≃ ↥S := Equiv.subtypeEquivRight (fun _ ↦ by simp)
-  have heq : cut ψ S l r = (cut ψ Sᶜ r (e.trans l)).transpose := by
-    ext x z
-    change ψ _ = ψ _
-    apply congrArg (fun c : Config n d ↦ ψ c)
-    funext t
-    by_cases ht : t ∈ S <;> simp [ht, e, Finset.mem_compl]
-    rfl
-  rw [heq]
-  exact good_transpose hd (h _ _)
-
-private theorem permuted_mixed {n k d : ℕ} (hk : k ≤ n) (hn : n - k = k)
-    (ψ : StateVector n d)
-    (allCuts : ∀ (S : Finset (Fin n)) (l : ↥S ≃ Fin k) (r : ↥(Sᶜ) ≃ Fin k),
-      Good (cut ψ S l r)) (π : Equiv.Perm (Fin n)) :
-    HasMaximallyMixedFirstReduction k hk (permuteState π ψ) := by
-  let S := Finset.univ.filter (fun t : Fin n ↦ (π t).val < k)
-  have mem (t : Fin n) : t ∈ S ↔ (π t).val < k := by simp [S]
-  let l : ↥S ≃ Fin k :=
-    { toFun := fun t ↦ ⟨(π t).val, (mem t).mp t.property⟩
-      invFun := fun i ↦ ⟨π.symm (leftIndex hk i), (mem _).mpr (by simp [leftIndex])⟩
-      left_inv := fun t ↦ by apply Subtype.ext; exact π.symm_apply_apply _
-      right_inv := fun i ↦ by apply Fin.ext; simp [leftIndex] }
-  let r : ↥(Sᶜ) ≃ Fin (n-k) :=
-    { toFun := fun t ↦ ⟨(π t).val - k, by
-        have hl := (mem t).not.mp (Finset.mem_compl.mp t.property)
-        have hu := (π t).isLt
-        omega⟩
-      invFun := fun i ↦ ⟨π.symm (rightIndex hk i), Finset.mem_compl.mpr ((mem _).not.mpr (by
-        simp [rightIndex]))⟩
-      left_inv := fun t ↦ by
-        apply Subtype.ext
-        apply π.injective
-        rw [Equiv.apply_symm_apply]
-        apply Fin.ext
-        have hl := (mem t).not.mp (Finset.mem_compl.mp t.property)
-        change k + ((π t).val - k) = (π t).val
-        omega
-      right_inv := fun i ↦ by apply Fin.ext; simp [rightIndex] }
-  have gram {j : ℕ} (b : ↥(Sᶜ) ≃ Fin j) (hj : j = k) :
-      cut ψ S l b * (cut ψ S l b).conjTranspose = maximallyMixed k d := by
-    subst j
-    exact allCuts S l b
-  have entries (x : Config k d) (z : Config (n-k) d) :
-      cut ψ S l r x z = permuteState π ψ (combineFirst k hk x z) := by
-    change ψ _ = ψ _
-    apply congrArg (fun c : Config n d ↦ ψ c)
-    funext t
-    by_cases ht : t ∈ S
-    · simp [permuteConfig, combineFirst, ht, (mem t).mp ht, l]
-    · simp [permuteConfig, combineFirst, ht, (mem t).not.mp ht, r]
-  unfold HasMaximallyMixedFirstReduction
-  rw [← gram r hn]
-  ext x y
-  simp only [Matrix.mul_apply, Matrix.conjTranspose_apply, entries, reducedDensityFirst]
-
-private def splitConfig (n k d : ℕ) (hk : k ≤ n) : Config k d × Config (n-k) d ≃ Config n d where
-  toFun p := combineFirst k hk p.1 p.2
-  invFun c := (fun i ↦ c (leftIndex hk i), fun j ↦ c (rightIndex hk j))
-  left_inv p := by rcases p with ⟨x,z⟩; simp
-  right_inv c := by
-    funext t
-    unfold combineFirst
-    dsimp only
-    split_ifs with ht
-    · rfl
-    · simp only [rightIndex]
-      congr 1
-      ext
-      simp only
-      omega
-
-private theorem normalized_of_mixed {n k d : ℕ} (hk : k ≤ n) (hd : 0 < d) (ψ : StateVector n d)
-    (h : HasMaximallyMixedFirstReduction k hk ψ) : IsNormalized ψ := by
-  have hdC : (d : ℂ) ≠ 0 := by exact_mod_cast hd.ne'
-  have diag (x : Config k d) :
-      reducedDensityFirst k hk ψ x x = (Fintype.card (Config k d) : ℂ)⁻¹ := by
-    rw [show reducedDensityFirst k hk ψ = _ from h, maximallyMixed_apply, if_pos rfl]
-  have total : (∑ c : Config n d, ψ c * star (ψ c)) = 1 := by
-    rw [← (splitConfig n k d hk).sum_comp, Fintype.sum_prod_type]
-    change (∑ x : Config k d, reducedDensityFirst k hk ψ x x) = 1
-    simp [diag, hdC]
-  apply (isNormalized_iff_norm_sq_eq_one ψ).mpr
-  rw [EuclideanSpace.norm_sq_eq]
-  apply Complex.ofReal_injective
-  push_cast
-  simpa only [Complex.star_def, Complex.mul_conj'] using total
-
-end BalancedCut
-
-open BalancedCut
+/-! Short proof of the even-party perfect-tensor cut-reduction and normalization theorem. -/
 
 theorem OMA.solution : OMA.R_OpenQuantumProblem35_ame_10_6_open_R1.H2 := by
-  intro k d hk hd ψ hyp
-  let t₀ : Fin (2*k) := ⟨0, by omega⟩
-  have leftGood (S : Finset (Fin (2*k))) (ht : t₀ ∈ S)
-      (l : ↥S ≃ Fin k) (r : ↥(Sᶜ) ≃ Fin k) : Good (cut ψ S l r) := by
-    have hS : S.card = k := by simpa using Fintype.card_congr l
-    have hT : Sᶜ.card = k := by simp [Finset.card_compl, hS]; omega
-    apply good_relabel ψ S (S.orderIsoOfFin hS).symm.toEquiv l
-      (Sᶜ.orderIsoOfFin hT).symm.toEquiv r
-    exact hyp S hS ht
-  have allCuts (S : Finset (Fin (2*k))) (l : ↥S ≃ Fin k) (r : ↥(Sᶜ) ≃ Fin k) :
-      Good (cut ψ S l r) := by
-    by_cases ht : t₀ ∈ S
-    · exact leftGood S ht l r
-    · exact good_complement (by omega) ψ S l r (leftGood Sᶜ (Finset.mem_compl.mpr ht))
-  have hh : k ≤ 2*k := by omega
-  have mixed := permuted_mixed hh (by omega) ψ allCuts
-  constructor
-  · apply normalized_of_mixed hh (by omega)
-    simpa only [permuteState_refl] using mixed (Equiv.refl _)
-  · intro π
-    simpa only [show 2*k/2 = k by omega] using mixed π
+  classical
+  intro k d hk hd ψ h
+  have hc (S : Finset (Fin (2 * k))) (s : S.card = k) : Sᶜ.card = k := by
+    have := card_compl S; simp only [Fintype.card_fin] at this; omega
+  let A (S : Finset (Fin (2 * k))) (s : S.card = k) : Matrix (Config k d) (Config k d) ℂ :=
+    fun x z => ψ fun t => if p : t ∈ S then x ((S.orderIsoOfFin s).symm ⟨t, p⟩)
+      else z ((Sᶜ.orderIsoOfFin (hc S s)).symm ⟨t, by simpa using p⟩)
+  let N : ℂ := Fintype.card (Config k d)
+  have hN : N ≠ 0 := by
+    simp only [N, card_config, Nat.cast_pow]; exact pow_ne_zero _ (Nat.cast_ne_zero.mpr (by omega))
+  have g (S : Finset (Fin (2 * k))) (s : S.card = k) : A S s * (A S s)ᴴ = maximallyMixed k d := by
+    by_cases h0 : (⟨0, by omega⟩ : Fin (2 * k)) ∈ S
+    · exact h S s h0
+    · have q := hc S s
+      have hB' : (A Sᶜ q)ᴴ * A Sᶜ q = maximallyMixed k d := by
+        have h1 : (N • A Sᶜ q) * (A Sᶜ q)ᴴ = 1 := by
+          rw [smul_mul, h Sᶜ q (by simpa using h0), maximallyMixed, smul_smul, mul_inv_cancel₀ hN, one_smul]
+        have := congrArg (N⁻¹ • ·) (mul_eq_one_comm.mp h1)
+        rw [Matrix.mul_smul, smul_smul, inv_mul_cancel₀ hN, one_smul] at this; exact this
+      have htr : A S s = (A Sᶜ q)ᵀ := by
+        ext x z; apply congrArg (ψ ·); funext t
+        by_cases p : t ∈ S
+        · have np : t ∉ Sᶜ := by simpa using p
+          rw [dif_pos p, dif_neg np]
+          have ho {U V : Finset (Fin (2 * k))} (a : U.card = k) (b : V.card = k) (e : U = V)
+              (u) (p : u ∈ U) (q : u ∈ V) :
+              (U.orderIsoOfFin a).symm ⟨u, p⟩ = (V.orderIsoOfFin b).symm ⟨u, q⟩ := by subst e; rfl
+          exact congrArg x (ho s (hc Sᶜ q) (compl_compl S).symm t p (by simpa using np))
+        · rw [dif_neg p, dif_pos (by simpa using p)]
+      rw [htr]; ext x y
+      have w := congrFun (congrFun hB' y) x
+      simp only [mul_apply, transpose_apply, conjTranspose_apply, maximallyMixed_apply] at w ⊢
+      rw [sum_congr rfl fun _ _ => mul_comm _ _, w]
+      by_cases e : x = y <;> simp [e, eq_comm]
+  let m := (2 * k) / 2
+  have hm : m = k := by omega
+  let l := Nat.div_le_self (2 * k) 2
+  have R (π : Perm (Fin (2 * k))) : HasMaximallyMixedFirstReduction m l (permuteState π ψ) := by
+    let S := univ.filter fun t : Fin (2 * k) => (π t).1 < m
+    have s : S.card = k := by
+      have hb : S = univ.image fun i : Fin m => π.symm (leftIndex l i) := by
+        ext t; simp only [S, mem_filter, mem_univ, true_and, mem_image, leftIndex]
+        exact ⟨fun p => ⟨⟨(π t).1, p⟩, π.injective (by simp)⟩, fun ⟨i, e⟩ => e ▸ by simp [i.2]⟩
+      rw [hb, card_image_of_injective _ fun (i j : Fin m) e => Fin.ext (congrArg (fun x : Fin (2 * k) => x.1)
+        (show leftIndex l i = leftIndex l j by simpa using congrArg π e))]
+      simp [hm]
+    let o := S.orderIsoOfFin s
+    let o' := Sᶜ.orderIsoOfFin (hc S s)
+    let fL : Fin k → Fin m := fun i => ⟨(π (o i).1).1, (mem_filter.mp (o i).2).2⟩
+    let eL := ofBijective fL ((Fintype.bijective_iff_injective_and_card fL).mpr
+      ⟨fun i j e => o.injective (Subtype.ext (π.injective (Fin.ext (congrArg (fun x : Fin m => x.1) e)))), by simp [hm]⟩)
+    have q (j : Fin k) : ¬ (π (o' j).1).1 < m :=
+      fun c => (mem_compl.mp (o' j).2) (mem_filter.mpr ⟨mem_univ _, c⟩)
+    let fR : Fin k → Fin (2 * k - m) := fun j => ⟨(π (o' j).1).1 - m, by have := q j; omega⟩
+    let eR := ofBijective fR ((Fintype.bijective_iff_injective_and_card fR).mpr
+      ⟨fun i j e => by
+        apply o'.injective; apply Subtype.ext; apply π.injective
+        have := q i; have := q j
+        have : (π (o' i).1).1 - m = (π (o' j).1).1 - m := congrArg (fun x : Fin (2 * k - m) => x.1) e
+        exact Fin.ext (by omega), by simp; omega⟩)
+    let cR : Config (2 * k - m) d ≃ Config k d := arrowCongr eR.symm (.refl _)
+    have hcp (x : Config m d) (z : Config (2 * k - m) d) :
+        permuteState π ψ (combineFirst m l x z) = A S s (x ∘ eL) (cR z) := by
+      apply congrArg (ψ ·); funext t
+      by_cases p : t ∈ S
+      · rw [dif_pos p]; simp only [permuteConfig, combineFirst, dif_pos (by simpa [S] using p), Function.comp_apply]
+        exact congrArg x (Fin.ext (by change (π t).1 = (π (o (o.symm ⟨t, p⟩)).1).1; rw [o.apply_symm_apply]))
+      · have ng : ¬ (π t).1 < m := fun c => p (mem_filter.mpr ⟨mem_univ _, c⟩)
+        rw [dif_neg p]; simp only [permuteConfig, combineFirst, dif_neg ng,
+          cR, arrowCongr_apply, symm_symm, refl_apply, Function.comp_apply]
+        exact congrArg z (Fin.ext (by
+          change (π t).1 - m = (π (o' (o'.symm ⟨t, by simpa using p⟩)).1).1 - m; rw [o'.apply_symm_apply]))
+    ext x y
+    simp only [reducedDensityFirst, hcp]
+    rw [cR.sum_comp fun w => A S s (x ∘ eL) w * star (A S s (y ∘ eL) w)]
+    have w := congrFun (congrFun (g S s) (x ∘ eL)) (y ∘ eL)
+    simp only [mul_apply, conjTranspose_apply, maximallyMixed_apply] at w
+    rw [w, maximallyMixed_apply]
+    simp [show (x ∘ eL = y ∘ eL) ↔ x = y from
+      ⟨fun e => funext fun i => by simpa using congrFun e (eL.symm i), congrArg (· ∘ eL)⟩, card_config, hm]
+  refine ⟨?_, R⟩
+  have htr := congrArg trace (show reducedDensityFirst m l ψ = maximallyMixed m d by
+    simpa [HasMaximallyMixedFirstReduction, permuteState_refl] using R (.refl _))
+  let eqv : Config m d × Config (2 * k - m) d ≃ Config (2 * k) d :=
+    { toFun := fun p => combineFirst m l p.1 p.2
+      invFun := fun c => (fun i => c (leftIndex l i), fun j => c (rightIndex l j))
+      left_inv := fun p => by ext <;> simp
+      right_inv := fun c => funext fun i => by
+        by_cases p : i.1 < m
+        · simp [combineFirst, p, leftIndex]
+        · simp only [combineFirst, dif_neg p]; exact congrArg c (Fin.ext (by simp [rightIndex]; omega)) }
+  have hl : (reducedDensityFirst m l ψ).trace = ((‖ψ‖ ^ 2 : ℝ) : ℂ) := by
+    rw [EuclideanSpace.norm_sq_eq]; push_cast; rw [← eqv.sum_comp, Fintype.sum_prod_type]
+    simp [reducedDensityFirst, trace, Matrix.diag, eqv, Complex.mul_conj']
+  have hN' : (Fintype.card (Config m d) : ℂ) ≠ 0 := by simpa [N, card_config, hm] using hN
+  rw [hl, maximallyMixed, trace_smul, trace_one, smul_eq_mul, inv_mul_cancel₀ hN'] at htr
+  exact (isNormalized_iff_norm_sq_eq_one ψ).mpr (Complex.ofReal_injective (by simpa using htr))
